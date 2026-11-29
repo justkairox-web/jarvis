@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from main import load_env
-from webapp import get_jarvis, handle_chat, handle_history, send_json
+from webapp import get_jarvis, handle_chat, handle_clear, handle_history, send_json
 
 PAGE = Path(__file__).with_name("public") / "index.html"
 
@@ -29,10 +29,14 @@ def make_server(jarvis=None, host="127.0.0.1", port=8000):
                 send_json(self, 404, {"error": "not found"})
 
         def do_POST(self):
-            if self.path != "/api/chat":
-                return send_json(self, 404, {"error": "not found"})
             n = int(self.headers.get("Content-Length", 0))
-            send_json(self, *handle_chat(self.headers, self.rfile.read(n), factory))
+            body = self.rfile.read(n)
+            if self.path == "/api/chat":
+                send_json(self, *handle_chat(self.headers, body, factory))
+            elif self.path == "/api/clear":
+                send_json(self, *handle_clear(self.headers, factory))
+            else:
+                send_json(self, 404, {"error": "not found"})
 
         def log_message(self, *args):
             pass

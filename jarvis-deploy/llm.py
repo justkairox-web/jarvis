@@ -87,9 +87,73 @@ class AnthropicLLM:
         return msg
 
 
+class OpenAICompatLLM:
+    """Chat client for OpenAI-compatible APIs (xAI Grok, NVIDIA NIM).
+
+    The agent already speaks OpenAI-style messages and tool schemas, so nothing
+    needs converting: messages and tools go out as they are."""
+
+    def __init__(self, provider, api_key=None, model=None):
+        if provider not in PROVIDERS:
+            raise RuntimeError(f"Unknown JARVIS_PROVIDER '{provider}'. "
+                               f"Use one of: anthropic, {', '.join(PROVIDERS)}")
+        cfg = PROVIDERS[provider]
+        key = api_key or os.environ.get(cfg["key_env"])
+        key = (key or "").strip().strip("\"'")
+        if not key or key == "your-key-here":
+            raise RuntimeError(f"No API key found. Set {cfg['key_env']} "
+                               f"(JARVIS_PROVIDER={provider}).")
+        model = model or os.environ.get("JARVIS_MODEL", "")
+        if not model.strip():
+            raise RuntimeError(f"Set JARVIS_MODEL to a {cfg['label']} model id "
+                               f"(see {cfg['models_hint']}).")
+        self.url = cfg["url"]
+        self.api_key = key
+        self.model = model.strip()
+
+    def chat(self, messages, tools=None):
+        body = {"model": self.model, "max_tokens": 1024, "messages": messages}
+        if tools:
+            body["tools"] = tools
+        r = requests.post(
+            self.url,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json=body,
+            timeout=60,
+        )
+        r.raise_for_status()
+        m = r.json()["choices"][0]["message"]
+        msg = {"role": "assistant", "content": m.get("content") or None}
+        calls = [{"id": c["id"], "type": "function",
+                  "function": {"name": c["function"]["name"],
+                               "arguments": c["function"].get("arguments") or "{}"}}
+                 for c in (m.get("tool_calls") or [])]
+        if calls:
+            msg["tool_calls"] = calls
+        return msg
+
+
+PROVIDERS = {
+    "xai": {"label": "xAI Grok", "key_env": "XAI_API_KEY",
+            "url": "https://api.x.ai/v1/chat/completions",
+            "models_hint": "console.x.ai"},
+    "nvidia": {"label": "NVIDIA", "key_env": "NVIDIA_API_KEY",
+               "url": "https://integrate.api.nvidia.com/v1/chat/completions",
+               "models_hint": "build.nvidia.com"},
+}
+
+
+def make_llm():
+    """Pick the model provider from JARVIS_PROVIDER: anthropic (default), xai or nvidia."""
+    provider = os.environ.get("JARVIS_PROVIDER", "anthropic").strip().lower() or "anthropic"
+    if provider == "anthropic":
+        return AnthropicLLM()
+    return OpenAICompatLLM(provider)
+
+
 HINTS = {
-    401: "API key rejected - check ANTHROPIC_API_KEY in .env",
-    402: "No credit - check billing in console.anthropic.com",
+    401: "API key rejected - check the key for your JARVIS_PROVIDER",
+    402: "No credit - check billing with your provider",
     403: "Key not allowed to use this model",
     404: "Model name not found - check JARVIS_MODEL",
     429: "Rate limited - wait a moment and retry",

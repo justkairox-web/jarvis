@@ -4,7 +4,7 @@ import os
 import requests
 
 from agent import Jarvis
-from llm import AnthropicLLM, describe_http_error
+from llm import describe_http_error, make_llm
 from memory import make_memory
 
 
@@ -19,7 +19,7 @@ def load_env(path=".env"):
 
 def main():
     load_env()
-    jarvis = Jarvis(AnthropicLLM(), make_memory())
+    jarvis = Jarvis(make_llm(), make_memory())
     print("Jarvis online. Type 'exit' to quit.")
     while True:
         try:

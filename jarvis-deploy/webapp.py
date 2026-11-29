@@ -7,7 +7,7 @@ import os
 import requests
 
 from agent import Jarvis
-from llm import AnthropicLLM, describe_http_error
+from llm import describe_http_error, make_llm
 from memory import make_memory
 
 _cached = None
@@ -16,7 +16,7 @@ _cached = None
 def get_jarvis():
     global _cached
     if _cached is None:
-        _cached = Jarvis(AnthropicLLM(), make_memory())
+        _cached = Jarvis(make_llm(), make_memory())
     return _cached
 
 
