@@ -95,3 +95,16 @@ def test_openai_compat_plain_reply(monkeypatch):
         {"choices": [{"message": {"role": "assistant", "content": "hello"}}]}))
     msg = OpenAICompatLLM("xai", api_key="k", model="m").chat([{"role": "user", "content": "hi"}])
     assert msg == {"role": "assistant", "content": "hello"}
+
+
+def test_dead_model_lists_available_models(monkeypatch):
+    class Dead:
+        status_code = 410
+
+    monkeypatch.setattr(llm_mod.requests, "post", lambda *a, **k: Dead())
+    monkeypatch.setattr(llm_mod.requests, "get", lambda *a, **k: FakeResp(
+        {"data": [{"id": "b/model"}, {"id": "a/model"}]}))
+    llm = OpenAICompatLLM("nvidia", api_key="k", model="old/model")
+    with pytest.raises(RuntimeError) as e:
+        llm.chat([{"role": "user", "content": "hi"}])
+    assert "old/model" in str(e.value) and "a/model, b/model" in str(e.value)

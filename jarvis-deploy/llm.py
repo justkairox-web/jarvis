@@ -121,6 +121,8 @@ class OpenAICompatLLM:
             json=body,
             timeout=60,
         )
+        if r.status_code in (404, 410):
+            raise RuntimeError(self._model_unavailable(r.status_code))
         r.raise_for_status()
         m = r.json()["choices"][0]["message"]
         msg = {"role": "assistant", "content": m.get("content") or None}
@@ -130,6 +132,21 @@ class OpenAICompatLLM:
                  for c in (m.get("tool_calls") or [])]
         if calls:
             msg["tool_calls"] = calls
+        return msg
+
+
+    def _model_unavailable(self, status):
+        """Explain a dead model and list what this key can actually use."""
+        msg = f"Model '{self.model}' is not available (error {status})."
+        try:
+            r = requests.get(self.url.rsplit("/chat/completions", 1)[0] + "/models",
+                             headers={"Authorization": f"Bearer {self.api_key}"}, timeout=10)
+            ids = sorted(m["id"] for m in r.json().get("data", []))
+        except Exception:
+            ids = []
+        if ids:
+            msg += f" {len(ids)} models on your key; set JARVIS_MODEL to one of: " \
+                   + ", ".join(ids[:40]) + (" ..." if len(ids) > 40 else "")
         return msg
 
 
