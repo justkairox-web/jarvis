@@ -58,6 +58,8 @@ def test_missing_key_or_model_is_a_clear_error(monkeypatch):
 
 
 class FakeResp:
+    status_code = 200
+
     def __init__(self, data):
         self.data = data
 
