@@ -2,6 +2,10 @@
 import ast
 import datetime
 import operator
+import os
+from zoneinfo import ZoneInfo
+
+DEFAULT_TZ = "Asia/Kolkata"  # override with the JARVIS_TIMEZONE variable
 
 
 def _safe_eval(expr):
@@ -25,7 +29,12 @@ def _safe_eval(expr):
 
 def build_tools(memory):
     def get_time():
-        return datetime.datetime.now().strftime("%A, %d %B %Y, %H:%M")
+        name = os.environ.get("JARVIS_TIMEZONE", DEFAULT_TZ)
+        try:
+            now = datetime.datetime.now(ZoneInfo(name))
+        except Exception:  # unknown zone name: fall back to UTC rather than fail
+            now, name = datetime.datetime.now(datetime.timezone.utc), "UTC"
+        return now.strftime("%A, %d %B %Y, %H:%M") + f" ({name})"
 
     def calculate(expression):
         try:

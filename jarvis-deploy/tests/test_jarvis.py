@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agent import Jarvis
 from memory import Memory
+from tools import build_tools
 
 
 class FakeLLM:
@@ -78,3 +79,13 @@ def test_anthropic_message_conversion():
     assert [m["role"] for m in out] == ["user", "assistant", "user"]
     assert out[1]["content"][1]["input"] == {"query": "x"}
     assert len(out[2]["content"]) == 2 and out[2]["content"][0]["type"] == "tool_result"
+
+
+def test_get_time_uses_configured_timezone(monkeypatch, tmp_path):
+    monkeypatch.delenv("JARVIS_TIMEZONE", raising=False)
+    _, funcs = build_tools(Memory(str(tmp_path / "m.db")))
+    assert funcs["get_time"]().endswith("(Asia/Kolkata)")
+    monkeypatch.setenv("JARVIS_TIMEZONE", "America/New_York")
+    assert funcs["get_time"]().endswith("(America/New_York)")
+    monkeypatch.setenv("JARVIS_TIMEZONE", "Not/AZone")
+    assert funcs["get_time"]().endswith("(UTC)")
