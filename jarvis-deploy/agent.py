@@ -1,5 +1,6 @@
 """The brain: system prompt + memory + tool-calling loop."""
 import json
+import re
 
 from tools import build_tools
 
@@ -11,12 +12,27 @@ SYSTEM = (
 )
 MAX_STEPS = 5
 
+# Phrases that claim something was saved ("I've saved that", "noted it", "I'll remember").
+CLAIM = re.compile(
+    r"\b(?:i(?:'ve|\s+have|'ll|\s+will)?\s+(?:now\s+)?"
+    r"(?:saved|stored|remember(?:ed)?|recorded|noted|added)"
+    r"|(?:saved|stored|noted|remembered|recorded)\s+(?:it|that|this)"
+    r"|(?:has|have)\s+been\s+(?:saved|stored|recorded)"
+    r"|(?:is|are)\s+(?:now\s+)?(?:saved|stored))\b",
+    re.I,
+)
+NUDGE = ("[system check] Your reply says you saved or will remember something, but you did "
+         "not call the remember tool this turn. If there is a durable fact to keep, call "
+         "remember now. Otherwise reply again without claiming that you saved anything.")
+WARNING = "\n\n(Note: I said I saved that, but nothing was actually saved. Please say it again.)"
+
 
 class Jarvis:
     def __init__(self, llm, memory):
         self.llm = llm
         self.memory = memory
         self.schemas, self.funcs = build_tools(memory)
+        self._saved = False  # did remember() succeed during the current turn?
 
     def _system(self):
         facts = self.memory.all_facts()
@@ -32,6 +48,8 @@ class Jarvis:
             result = f"tool error: {e}"
         if not isinstance(result, str):
             result = json.dumps(result)
+        if name == "remember" and not result.startswith("tool error"):
+            self._saved = True
         return {"role": "tool", "tool_call_id": call["id"], "content": result}
 
     def respond(self, user_text):
@@ -40,11 +58,20 @@ class Jarvis:
         messages = [{"role": "system", "content": self._system()}] + history
         messages.append({"role": "user", "content": user_text})
 
+        self._saved = False
+        nudged = False
         for _ in range(MAX_STEPS):
             msg = self.llm.chat(messages, self.schemas)
             calls = msg.get("tool_calls")
             if not calls:
                 text = msg.get("content") or ""
+                if CLAIM.search(text) and not self._saved:
+                    if not nudged:  # give the model one chance to actually save it
+                        nudged = True
+                        messages.append({"role": "assistant", "content": text})
+                        messages.append({"role": "user", "content": NUDGE})
+                        continue
+                    text += WARNING  # still claiming a save that never happened
                 self.memory.add_message("assistant", text)
                 return text
             messages.append(msg)

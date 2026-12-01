@@ -89,3 +89,41 @@ def test_get_time_uses_configured_timezone(monkeypatch, tmp_path):
     assert funcs["get_time"]().endswith("(America/New_York)")
     monkeypatch.setenv("JARVIS_TIMEZONE", "Not/AZone")
     assert funcs["get_time"]().endswith("(UTC)")
+
+
+def test_false_save_claim_is_retried_and_then_saved(tmp_path):
+    mem = Memory(str(tmp_path / "m.db"))
+    llm = FakeLLM([
+        {"role": "assistant", "content": "Got it, I've saved that."},   # claims, no tool call
+        call("1", "remember", '{"topic": "color", "fact": "likes teal"}'),
+        {"role": "assistant", "content": "Saved: you like teal."},
+    ])
+    reply = Jarvis(llm, mem).respond("my favorite color is teal")
+    assert reply == "Saved: you like teal."
+    assert [f["fact"] for f in mem.all_facts()] == ["likes teal"]
+    assert any("did not call the remember tool" in str(m.get("content")) for m in llm.seen[1])
+    # the nudge and the false claim never reach stored history
+    assert all("system check" not in m["content"] for m in mem.recent_messages())
+
+
+def test_persistent_false_claim_gets_a_warning(tmp_path):
+    mem = Memory(str(tmp_path / "m.db"))
+    llm = FakeLLM([
+        {"role": "assistant", "content": "Noted, I'll remember that."},
+        {"role": "assistant", "content": "Done, I've saved it."},
+    ])
+    reply = Jarvis(llm, mem).respond("my dog is called Rex")
+    assert "nothing was actually saved" in reply
+    assert mem.all_facts() == []
+
+
+def test_honest_replies_and_real_saves_are_left_alone(tmp_path):
+    mem = Memory(str(tmp_path / "m.db"))
+    llm = FakeLLM([{"role": "assistant", "content": "Hello! How can I help?"}])
+    assert Jarvis(llm, mem).respond("hi") == "Hello! How can I help?"
+    llm = FakeLLM([
+        call("1", "remember", '{"topic": "pet", "fact": "dog is Rex"}'),
+        {"role": "assistant", "content": "I've saved that your dog is Rex."},
+    ])
+    assert Jarvis(llm, mem).respond("my dog is Rex") == "I've saved that your dog is Rex."
+    assert len(llm.seen) == 2  # no extra retry call
