@@ -45,6 +45,7 @@ class Memory:
         if "chat_id" not in columns:
             self.db.execute(
                 "ALTER TABLE messages ADD COLUMN chat_id TEXT NOT NULL DEFAULT 'legacy'")
+        self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS chats "
                         "(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated REAL NOT NULL)")
         self.db.commit()
@@ -125,6 +126,25 @@ class Memory:
 
     def all_facts(self, limit=30):
         return self.recall("", limit)
+
+    def list_facts(self):
+        """Every saved fact, newest first, with an id so it can be deleted."""
+        rows = self.db.execute("SELECT id, topic, fact FROM facts ORDER BY id DESC")
+        return [{"id": str(r["id"]), "topic": r["topic"], "fact": r["fact"]} for r in rows]
+
+    def delete_fact(self, fact_id):
+        self.db.execute("DELETE FROM facts WHERE CAST(id AS TEXT) = ?", (fact_id,))
+        self.db.commit()
+
+    # --- settings ---
+    def get_instructions(self):
+        row = self.db.execute("SELECT value FROM settings WHERE key = 'instructions'").fetchone()
+        return row["value"] if row else ""
+
+    def set_instructions(self, text):
+        self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('instructions', ?)",
+                        (text,))
+        self.db.commit()
 
 
 class RedisMemory:
@@ -226,6 +246,24 @@ class RedisMemory:
 
     def all_facts(self, limit=30):
         return self.recall("", limit)
+
+    def list_facts(self):
+        """Every saved fact, newest first. The save time doubles as its id."""
+        return [{"id": repr(f["ts"]), "topic": f["topic"], "fact": f["fact"]}
+                for f in reversed(self._items("jarvis:facts", 0, -1))]
+
+    def delete_fact(self, fact_id):
+        for raw in self._cmd("LRANGE", "jarvis:facts", "0", "-1") or []:
+            if repr(json.loads(raw)["ts"]) == fact_id:
+                self._cmd("LREM", "jarvis:facts", "1", raw)
+                return
+
+    # --- settings ---
+    def get_instructions(self):
+        return self._cmd("GET", "jarvis:instructions") or ""
+
+    def set_instructions(self, text):
+        self._cmd("SET", "jarvis:instructions", text)
 
 
 def make_memory():

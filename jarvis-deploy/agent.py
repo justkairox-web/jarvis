@@ -38,7 +38,11 @@ class Jarvis:
     def _system(self):
         facts = self.memory.all_facts()
         known = "\n".join(f"- [{f['topic']}] {f['fact']}" for f in facts)
-        return SYSTEM + (f"\n\nKnown facts:\n{known}" if known else "")
+        prompt = SYSTEM
+        custom = self.memory.get_instructions()
+        if custom:
+            prompt += f"\n\nThe user's instructions for how you should respond:\n{custom}"
+        return prompt + (f"\n\nKnown facts:\n{known}" if known else "")
 
     def _run_tool(self, call):
         name = call["function"]["name"]

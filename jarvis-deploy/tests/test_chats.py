@@ -88,3 +88,35 @@ def test_existing_database_is_upgraded():
     db.commit()
     db.close()
     assert Memory(path).recent_messages() == [{"role": "user", "content": "old"}]
+
+
+def settings(j, **body):
+    return webapp.handle_update_settings(JSON, json.dumps(body), lambda: j)[0]
+
+
+def read_settings(j):
+    return webapp.handle_settings({}, lambda: j)[1]
+
+
+def test_facts_can_be_listed_and_forgotten(jarvis):
+    jarvis.memory.remember("food", "likes tea")
+    jarvis.memory.remember("pet", "dog called Rex")
+    facts = read_settings(jarvis)["facts"]
+    assert [f["topic"] for f in facts] == ["pet", "food"]
+    assert settings(jarvis, action="delete_fact", id=facts[0]["id"]) == 200
+    assert [f["topic"] for f in read_settings(jarvis)["facts"]] == ["food"]
+    assert "Rex" not in jarvis._system()
+
+
+def test_custom_instructions_reach_the_model(jarvis, monkeypatch):
+    assert read_settings(jarvis)["instructions"] == ""
+    assert settings(jarvis, action="save_instructions", instructions=" Be blunt. ") == 200
+    assert read_settings(jarvis)["instructions"] == "Be blunt."
+    assert "Be blunt." in jarvis._system()
+    assert settings(jarvis, action="save_instructions", instructions="x" * 1501) == 400
+    assert settings(jarvis, action="save_instructions", instructions="") == 200
+    assert "Be blunt." not in jarvis._system()
+    assert settings(jarvis, action="nope", instructions="x") == 400
+    monkeypatch.setenv("JARVIS_PASSWORD", "secret")
+    assert webapp.handle_settings({}, lambda: jarvis)[0] == 401
+    assert settings(jarvis, action="save_instructions", instructions="x") == 401

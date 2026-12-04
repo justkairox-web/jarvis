@@ -17,12 +17,18 @@
     --line:#dfded8; --hover:#e4e3de; --user:#e9e8e3; --btn:#1c1c1a; --btn-text:#fff;
     --err-bg:#fdecea; --err-text:#8a1c14; --side-w:280px;
   }
+  :root { color-scheme:light; }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) { color-scheme:dark;
       --bg:#131314; --side:#1a1a1c; --panel:#1f1f22; --text:#ececea; --muted:#96958f;
       --line:#303034; --hover:#29292d; --user:#29292d; --btn:#ececea; --btn-text:#131314;
       --err-bg:#3a1a17; --err-text:#ffb4ab;
     }
+  }
+  :root[data-theme="dark"] { color-scheme:dark;
+      --bg:#131314; --side:#1a1a1c; --panel:#1f1f22; --text:#ececea; --muted:#96958f;
+      --line:#303034; --hover:#29292d; --user:#29292d; --btn:#ececea; --btn-text:#131314;
+      --err-bg:#3a1a17; --err-text:#ffb4ab;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   [hidden] { display:none !important; }
@@ -111,6 +117,11 @@
   .pill { border:1px solid var(--line); border-radius:10px; padding:8px 14px; font-weight:600; font-size:14px; flex:none; }
   .pill:hover { background:var(--hover); }
   .danger { color:var(--err-text); }
+  .stack { display:block; }
+  .stack textarea { resize:vertical; min-height:96px; }
+  .stack .foot { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; }
+  .fact { overflow-wrap:anywhere; min-width:0; }
+  select { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
 
   /* ---- small dialog for rename / delete ---- */
   dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:16px;
@@ -123,6 +134,7 @@
   .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
   .actions .left { margin-right:auto; }
   .solid { background:var(--btn); color:var(--btn-text); border-radius:10px; padding:9px 16px; font-weight:600; }
+  .solid:disabled { opacity:.35; }
 
   #lock { position:fixed; inset:0; z-index:30; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:16px; }
   #lock form { width:100%; max-width:340px; display:flex; flex-direction:column; gap:12px; }
@@ -192,6 +204,16 @@
         <div class="card">
           <div class="item"><div id="setName">You</div><button class="pill" id="setLogout" type="button">Log out</button></div>
         </div>
+        <h2>Custom instructions</h2>
+        <div class="card"><div class="item stack">
+          <textarea class="field" id="instructions" maxlength="1500" aria-label="Custom instructions" placeholder="How should Jarvis talk to you? For example: keep answers short and be blunt."></textarea>
+          <div class="foot"><small id="instNote" role="status"></small><button class="solid" id="instSave" type="button" disabled>Save</button></div>
+        </div></div>
+        <h2>Saved memories</h2>
+        <div class="card" id="facts"></div>
+        <h2>Appearance</h2>
+        <div class="card"><div class="item"><label for="theme">Theme</label>
+          <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div></div>
         <h2>App</h2>
         <div class="card">
           <div class="item"><div>Install Jarvis<small id="installNote">Open your browser menu and choose "Add to Home screen".</small></div>
@@ -201,8 +223,6 @@
         <div class="card">
           <div class="item"><div>Delete all chats<small>Saved facts are kept.</small></div><button class="pill danger" id="wipeBtn" type="button">Delete</button></div>
         </div>
-        <h2>Controls</h2>
-        <div class="card"><div class="item"><div><small>More controls will go here.</small></div></div></div>
       </div>
     </section>
   </main>
@@ -322,7 +342,7 @@ function showView(name) {
   $("chatView").hidden = name !== "chat";
   $("settings").hidden = name !== "settings";
   closeSide();
-  if (name === "settings") $("heading").textContent = "Settings";
+  if (name === "settings") { $("heading").textContent = "Settings"; loadSettings(); }
   renderChats();
 }
 
@@ -444,6 +464,82 @@ $("wipeBtn").addEventListener("click", async () => {
   if (await manage({ action: "delete_all" })) { newChat(); refreshChats(); }
 });
 
+/* ---- settings: instructions, saved memories, theme ---- */
+let savedInstructions = null;   // null until loaded, so a failed load can't overwrite what's stored
+
+function factNote(text) {
+  const row = el("div", "item");
+  row.appendChild(el("small", "", text));
+  $("facts").replaceChildren(row);
+}
+
+function resetSettings() {
+  savedInstructions = null;
+  $("instructions").value = ""; $("instructions").disabled = true;
+  $("instSave").disabled = true; $("instNote").textContent = "";
+  factNote("Loading…");
+}
+
+function renderFacts(facts) {
+  if (!facts.length) return factNote("Nothing saved yet.");
+  $("facts").replaceChildren(...facts.map((f) => {
+    const row = el("div", "item");
+    const info = el("div", "fact", f.fact);
+    info.appendChild(el("small", "", f.topic));
+    const del = el("button", "pill danger", "Forget");
+    del.type = "button";
+    del.addEventListener("click", async () => {
+      if (await ask({ title: "Forget this?", text: f.fact, ok: "Forget" }) !== "ok") return;
+      const r = await api("/api/settings", { action: "delete_fact", id: f.id });
+      if (r.ok) loadSettings(true);
+      else if (r.status !== 401) await ask({ title: "That didn't work", text: r.data.error || "Please try again.", ok: "OK" });
+    });
+    row.append(info, del);
+    return row;
+  }));
+}
+
+async function loadSettings(factsOnly) {
+  const draft = savedInstructions !== null && $("instructions").value !== savedInstructions;
+  if (!factsOnly && !draft) resetSettings();
+  const r = await api("/api/settings");
+  if (!r.ok) { if (r.status !== 401) factNote(r.data.error || "Could not load settings."); return; }
+  renderFacts(r.data.facts);
+  if (savedInstructions === null) {
+    savedInstructions = $("instructions").value = r.data.instructions;
+    $("instructions").disabled = false;
+  }
+}
+
+$("instructions").addEventListener("input", () => {
+  $("instSave").disabled = $("instructions").value === savedInstructions;
+  $("instNote").textContent = "";
+});
+$("instSave").addEventListener("click", async () => {
+  const value = $("instructions").value.trim();
+  $("instSave").disabled = true;
+  const r = await api("/api/settings", { action: "save_instructions", instructions: value });
+  if (r.ok) { savedInstructions = $("instructions").value = value; $("instNote").textContent = "Saved"; }
+  else { $("instSave").disabled = false; $("instNote").textContent = r.data.error || "Could not save."; }
+});
+
+function applyTheme(theme) {
+  if (theme === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    const dark = theme === "system" ? m.media.includes("dark") : theme === "dark";
+    m.content = dark ? "#131314" : "#f7f7f5";
+  });
+  $("theme").value = theme;
+}
+let theme = "system";
+try { theme = localStorage.getItem("jarvis_theme") || "system"; } catch (e) {}
+applyTheme(theme);
+$("theme").addEventListener("change", () => {
+  applyTheme($("theme").value);
+  try { localStorage.setItem("jarvis_theme", $("theme").value); } catch (e) {}
+});
+
 /* ---- login / logout ---- */
 $("lockForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -452,6 +548,7 @@ $("lockForm").addEventListener("submit", (ev) => {
   $("lock").hidden = true;
   app.inert = false;
   refreshChats();
+  if (!$("settings").hidden) loadSettings();
 });
 
 function logout() {
@@ -459,6 +556,7 @@ function logout() {
   try { localStorage.removeItem("jarvis_pw"); } catch (e) {}
   chats = [];
   input.value = ""; grow();
+  resetSettings();
   newChat();                 // leave no conversation on screen
   showLock("");
 }
