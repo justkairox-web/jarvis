@@ -23,7 +23,8 @@ Environment variables to set in Vercel (never commit them):
 
 ## Files
 - `memory.py` — SQLite memory (local) and Redis memory (Vercel)
-- `tools.py` — tools (time, calculator, remember, recall); add new ones here
+- `tools.py` — tools (time, calculator, remember, recall, search_chats); add new ones here
+- `notes.py` — turns each chat into a title, keywords and gist that Jarvis can search
 - `llm.py` — model clients: Anthropic (default claude-haiku-5-5), plus xAI Grok and NVIDIA through one OpenAI-compatible client
 - `agent.py` — system prompt + tool loop (max 5 steps)
 - `webapp.py` — request handling + password check, shared by local and Vercel

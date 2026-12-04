@@ -1,6 +1,6 @@
 // Network first, so a new deploy shows up right away; the cached page is only an offline fallback.
 // API calls (your chats) are never cached.
-const CACHE = "jarvis-v1";
+const CACHE = "jarvis-v2";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.add("/")).then(() => self.skipWaiting()));

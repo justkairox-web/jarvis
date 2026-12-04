@@ -48,6 +48,11 @@ class Memory:
         self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS chats "
                         "(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated REAL NOT NULL)")
+        have = [r["name"] for r in self.db.execute("PRAGMA table_info(chats)")]
+        for column, kind in (("keywords", "TEXT"), ("gist", "TEXT"), ("noted", "REAL"),
+                             ("renamed", "INTEGER")):
+            if column not in have:
+                self.db.execute(f"ALTER TABLE chats ADD COLUMN {column} {kind}")
         self.db.commit()
 
     # --- chats and their history (user/assistant text turns only) ---
@@ -60,12 +65,15 @@ class Memory:
 
     def list_chats(self):
         """Newest activity first."""
-        chats = {r["id"]: dict(r) for r in self.db.execute("SELECT * FROM chats")}
+        chats = {}
+        for r in self.db.execute("SELECT * FROM chats"):
+            chats[r["id"]] = {**dict(r), "keywords": json.loads(r["keywords"] or "[]"),
+                              "gist": r["gist"] or "", "renamed": bool(r["renamed"])}
         last = self.db.execute(
             "SELECT MAX(ts) AS ts FROM messages WHERE chat_id = ?", (LEGACY,)).fetchone()["ts"]
         if last:
-            title = chats.get(LEGACY, {}).get("title", LEGACY_TITLE)
-            chats[LEGACY] = {"id": LEGACY, "title": title, "updated": last}
+            old = chats.get(LEGACY, {"title": LEGACY_TITLE})
+            chats[LEGACY] = {**old, "id": LEGACY, "updated": last}
         else:
             chats.pop(LEGACY, None)
         return sorted(chats.values(), key=lambda c: c["updated"], reverse=True)
@@ -73,11 +81,23 @@ class Memory:
     def has_chat(self, chat_id):
         return any(c["id"] == chat_id for c in self.list_chats())
 
+    def _ensure_row(self, chat_id):
+        self.db.execute("INSERT OR IGNORE INTO chats (id, title, updated) VALUES (?, ?, ?)",
+                        (chat_id, LEGACY_TITLE, time.time()))
+
     def rename_chat(self, chat_id, title):
+        self._ensure_row(chat_id)
+        self.db.execute("UPDATE chats SET title = ?, renamed = 1 WHERE id = ?",
+                        (make_title(title), chat_id))
+        self.db.commit()
+
+    def set_notes(self, chat_id, title, keywords, gist, seen):
+        """Store what was understood from a chat. A title the user typed is kept."""
+        self._ensure_row(chat_id)
         self.db.execute(
-            "INSERT OR REPLACE INTO chats (id, title, updated) VALUES (?, ?, "
-            "COALESCE((SELECT updated FROM chats WHERE id = ?), ?))",
-            (chat_id, make_title(title), chat_id, time.time()))
+            "UPDATE chats SET title = CASE WHEN renamed THEN title ELSE ? END, "
+            "keywords = ?, gist = ?, noted = ? WHERE id = ?",
+            (make_title(title), json.dumps(keywords), gist, seen, chat_id))
         self.db.commit()
 
     def delete_chat(self, chat_id):
@@ -184,13 +204,13 @@ class RedisMemory:
         flat = self._cmd("HGETALL", "jarvis:chats") or []
         return {flat[i]: json.loads(flat[i + 1]) for i in range(0, len(flat), 2)}
 
-    def _save_chat(self, chat_id, title, updated):
-        self._cmd("HSET", "jarvis:chats", chat_id,
-                  json.dumps({"title": title, "updated": updated}))
+    def _save_chat(self, chat_id, meta):
+        meta = {k: v for k, v in meta.items() if k != "id"}
+        self._cmd("HSET", "jarvis:chats", chat_id, json.dumps(meta))
 
     def create_chat(self, first_message):
         chat_id = new_chat_id()
-        self._save_chat(chat_id, make_title(first_message), time.time())
+        self._save_chat(chat_id, {"title": make_title(first_message), "updated": time.time()})
         return chat_id
 
     def list_chats(self):
@@ -198,19 +218,30 @@ class RedisMemory:
         index = self._index()
         last = self._items(self._key(LEGACY), -1, -1)
         if last:
-            title = index.get(LEGACY, {}).get("title", LEGACY_TITLE)
-            index[LEGACY] = {"title": title, "updated": last[0]["ts"]}
+            old = index.get(LEGACY, {"title": LEGACY_TITLE})
+            index[LEGACY] = {**old, "updated": last[0]["ts"]}
         else:
             index.pop(LEGACY, None)
-        chats = [{"id": k, **v} for k, v in index.items()]
+        chats = [{"keywords": [], "gist": "", "renamed": False, "noted": None, **v, "id": k}
+                 for k, v in index.items()]
         return sorted(chats, key=lambda c: c["updated"], reverse=True)
 
     def has_chat(self, chat_id):
         return any(c["id"] == chat_id for c in self.list_chats())
 
+    def _meta(self, chat_id):
+        return self._index().get(chat_id) or {"title": LEGACY_TITLE, "updated": time.time()}
+
     def rename_chat(self, chat_id, title):
-        old = self._index().get(chat_id, {})
-        self._save_chat(chat_id, make_title(title), old.get("updated", time.time()))
+        self._save_chat(chat_id, {**self._meta(chat_id), "title": make_title(title),
+                                  "renamed": True})
+
+    def set_notes(self, chat_id, title, keywords, gist, seen):
+        """Store what was understood from a chat. A title the user typed is kept."""
+        meta = self._meta(chat_id)
+        if not meta.get("renamed"):
+            meta["title"] = make_title(title)
+        self._save_chat(chat_id, {**meta, "keywords": keywords, "gist": gist, "noted": seen})
 
     def delete_chat(self, chat_id):
         self._cmd("DEL", self._key(chat_id))
@@ -222,7 +253,7 @@ class RedisMemory:
         if chat_id != LEGACY:
             old = self._index().get(chat_id)
             if old:
-                self._save_chat(chat_id, old["title"], now)
+                self._save_chat(chat_id, {**old, "updated": now})
 
     def recent_messages(self, limit=20, chat_id=LEGACY):
         return [{"role": m["role"], "content": m["content"]}
