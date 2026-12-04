@@ -77,7 +77,7 @@ def handle_chats(headers, factory=get_jarvis):
 
 
 def handle_manage(headers, raw_body, factory=get_jarvis):
-    """POST /api/chats : rename or delete chats. Long-term facts are never touched."""
+    """POST /api/chats : rename, delete or take notes on chats. Long-term facts are never touched."""
     err = _auth_error(headers)
     if err:
         return err
@@ -91,7 +91,7 @@ def handle_manage(headers, raw_body, factory=get_jarvis):
         title = str(data.get("title", "")).strip()
     except Exception:
         return 400, {"error": "bad request"}
-    if action not in ("rename", "delete", "delete_all"):
+    if action not in ("rename", "delete", "delete_all", "digest"):
         return 400, {"error": "bad request"}
     if action != "delete_all" and not _valid_id(chat_id):
         return 400, {"error": "bad request"}
@@ -99,7 +99,10 @@ def handle_manage(headers, raw_body, factory=get_jarvis):
         return 400, {"error": "empty title"}
 
     def work():
-        memory = factory().memory
+        jarvis = factory()
+        memory = jarvis.memory
+        if action == "digest":
+            return 200, {"ok": True, "updated": jarvis.digest(chat_id)}
         if action == "delete_all":
             memory.clear_messages()
         elif action == "delete":

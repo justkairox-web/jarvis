@@ -3,6 +3,7 @@ import ast
 import datetime
 import operator
 import os
+import re
 from zoneinfo import ZoneInfo
 
 DEFAULT_TZ = "Asia/Kolkata"  # override with the JARVIS_TIMEZONE variable
@@ -27,6 +28,28 @@ def _safe_eval(expr):
     return ev(ast.parse(expr, mode="eval").body)
 
 
+def chat_line(chat):
+    """One past chat as Jarvis sees it."""
+    zone = ZoneInfo(DEFAULT_TZ)
+    day = datetime.datetime.fromtimestamp(chat["updated"], zone).strftime("%d %b %Y")
+    return f"- {day}: {chat['title']}. {chat['gist']} (keywords: {', '.join(chat['keywords'])})"
+
+
+def search_notes(chats, query, limit=5):
+    """Chats whose notes match the most words of the query; newest first on ties."""
+    words = set(re.findall(r"\w{3,}", query.lower()))
+    scored = []
+    for chat in chats:
+        if not chat.get("gist"):
+            continue
+        text = " ".join([chat["title"], chat["gist"], *chat["keywords"]]).lower()
+        score = sum(w in text for w in words)
+        if score or not words:
+            scored.append((score, chat["updated"], chat))
+    scored.sort(key=lambda x: x[:2], reverse=True)
+    return [c for _, _, c in scored[:limit]]
+
+
 def build_tools(memory):
     def get_time():
         name = os.environ.get("JARVIS_TIMEZONE", DEFAULT_TZ)
@@ -49,6 +72,10 @@ def build_tools(memory):
     def recall(query=""):
         return memory.recall(query) or "nothing found"
 
+    def search_chats(query=""):
+        found = search_notes(memory.list_chats(), query)
+        return "\n".join(map(chat_line, found)) or "no matching past chats"
+
     def spec(name, desc, props, required):
         return {
             "type": "function",
@@ -66,6 +93,8 @@ def build_tools(memory):
         spec("remember", "Save a durable fact about the user or their world.",
              {"topic": s, "fact": s}, ["topic", "fact"]),
         spec("recall", "Search saved facts by keyword (empty = most recent).", {"query": s}, []),
+        spec("search_chats", "Search notes on past chats by keyword (empty = most recent).",
+             {"query": s}, []),
     ]
-    funcs = {"get_time": get_time, "calculate": calculate, "remember": remember, "recall": recall}
+    funcs = {"search_chats": search_chats, "get_time": get_time, "calculate": calculate, "remember": remember, "recall": recall}
     return schemas, funcs

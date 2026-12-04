@@ -120,3 +120,47 @@ def test_custom_instructions_reach_the_model(jarvis, monkeypatch):
     monkeypatch.setenv("JARVIS_PASSWORD", "secret")
     assert webapp.handle_settings({}, lambda: jarvis)[0] == 401
     assert settings(jarvis, action="save_instructions", instructions="x") == 401
+
+
+class NotesLLM:
+    reply = '<think>hmm {x}</think> ```json {"title": "Trip to Goa", "keywords": ["Goa", "travel"], "gist": "Planning a Goa trip."} ```'
+
+    def chat(self, messages, tools=None):
+        if messages[0]["content"].startswith("You write memory notes"):
+            return {"content": self.reply}
+        return {"content": "ok"}
+
+
+def test_chats_are_remembered_as_notes(jarvis):
+    jarvis.llm = NotesLLM()
+    a = send(jarvis, "i want to go to goa next month")[1]["chat_id"]
+    assert manage(jarvis, action="digest", id=a) == 200
+    chat = listing(jarvis)[0]
+    assert (chat["title"], chat["keywords"]) == ("Trip to Goa", ["goa", "travel"])
+    assert chat["noted"] == chat["updated"]
+    assert jarvis.digest(a) is False  # nothing new: no second model call
+    b = send(jarvis, "hello")[1]["chat_id"]
+    assert "Planning a Goa trip." in jarvis._system(b)
+    assert "Planning a Goa trip." not in jarvis._system(a)
+    assert "Trip to Goa" in jarvis.funcs["search_chats"](query="goa travel")
+    assert jarvis.funcs["search_chats"](query="cricket") == "no matching past chats"
+    assert manage(jarvis, action="delete", id=a) == 200
+    assert "Goa" not in jarvis._system(b)
+
+
+def test_typed_title_survives_notes_and_bad_notes_are_ignored(jarvis):
+    jarvis.llm = NotesLLM()
+    a = send(jarvis, "goa")[1]["chat_id"]
+    assert manage(jarvis, action="rename", id=a, title="My name") == 200
+    assert jarvis.digest(a) is True
+    assert listing(jarvis)[0]["title"] == "My name"
+    send(jarvis, "more", a)
+    jarvis.llm.reply = "sorry, no json"
+    assert jarvis.digest(a) is False
+    assert listing(jarvis)[0]["gist"] == "Planning a Goa trip."
+
+
+def test_recalling_is_not_a_false_save_claim():
+    from agent import CLAIM
+    assert not CLAIM.search("Yeah, I remember you mentioning Goa.")
+    assert CLAIM.search("I'll remember that.")

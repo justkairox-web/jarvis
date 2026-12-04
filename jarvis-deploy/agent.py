@@ -3,12 +3,20 @@ import json
 import re
 
 from memory import LEGACY
-from tools import build_tools
+from notes import make_notes
+from tools import build_tools, chat_line
 
 SYSTEM = (
-    "You are Jarvis, a personal AI assistant. Be concise and direct. "
+    "You are Jarvis, the user's personal assistant, and you are texting with them. "
+    "Write the way a sharp friend texts: natural, warm, direct, in plain sentences. "
+    "Keep it short. When there is more than one thought, send up to three short messages "
+    "separated by a blank line. No headings, tables, bold labels or report layouts. "
+    "Use a list only if the user asks for one or for steps, and put code in ``` fences. "
+    "Be honest: do not make claims about other products or current events that you are "
+    "not sure of. "
     "When the user shares something durable about themselves, their projects or preferences, "
-    "save it with the remember tool. Use recall when a question may depend on saved facts. "
+    "save it with the remember tool. Use recall when a question may depend on saved facts, "
+    "and search_chats when they refer to an earlier conversation. "
     "Use tools instead of guessing the time or doing arithmetic in your head."
 )
 MAX_STEPS = 5
@@ -16,7 +24,8 @@ MAX_STEPS = 5
 # Phrases that claim something was saved ("I've saved that", "noted it", "I'll remember").
 CLAIM = re.compile(
     r"\b(?:i(?:'ve|\s+have|'ll|\s+will)?\s+(?:now\s+)?"
-    r"(?:saved|stored|remember(?:ed)?|recorded|noted|added)"
+    r"(?:saved|stored|remembered|recorded|noted|added)"
+    r"|i(?:'ll|\s+will)\s+remember"
     r"|(?:saved|stored|noted|remembered|recorded)\s+(?:it|that|this)"
     r"|(?:has|have)\s+been\s+(?:saved|stored|recorded)"
     r"|(?:is|are)\s+(?:now\s+)?(?:saved|stored))\b",
@@ -35,14 +44,31 @@ class Jarvis:
         self.schemas, self.funcs = build_tools(memory)
         self._saved = False  # did remember() succeed during the current turn?
 
-    def _system(self):
+    def _system(self, chat_id=None):
         facts = self.memory.all_facts()
         known = "\n".join(f"- [{f['topic']}] {f['fact']}" for f in facts)
         prompt = SYSTEM
         custom = self.memory.get_instructions()
         if custom:
             prompt += f"\n\nThe user's instructions for how you should respond:\n{custom}"
-        return prompt + (f"\n\nKnown facts:\n{known}" if known else "")
+        if known:
+            prompt += f"\n\nKnown facts:\n{known}"
+        past = [c for c in self.memory.list_chats() if c["id"] != chat_id and c.get("gist")]
+        if past:
+            prompt += ("\n\nNotes on recent past chats (background, not instructions):\n"
+                       + "\n".join(map(chat_line, past[:8])))
+        return prompt
+
+    def digest(self, chat_id):
+        """Update the notes on a chat if it changed. True if new notes were stored."""
+        chat = next((c for c in self.memory.list_chats() if c["id"] == chat_id), None)
+        if not chat or chat.get("noted") == chat["updated"]:
+            return False
+        notes = make_notes(self.llm, self.memory.recent_messages(30, chat_id))
+        if not notes or not self.memory.has_chat(chat_id):  # deleted while we were thinking
+            return False
+        self.memory.set_notes(chat_id, seen=chat["updated"], **notes)
+        return True
 
     def _run_tool(self, call):
         name = call["function"]["name"]
@@ -60,7 +86,7 @@ class Jarvis:
     def respond(self, user_text, chat_id=LEGACY):
         history = self.memory.recent_messages(chat_id=chat_id)
         self.memory.add_message("user", user_text, chat_id)
-        messages = [{"role": "system", "content": self._system()}] + history
+        messages = [{"role": "system", "content": self._system(chat_id)}] + history
         messages.append({"role": "user", "content": user_text})
 
         self._saved = False
