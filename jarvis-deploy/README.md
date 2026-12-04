@@ -27,7 +27,7 @@ Environment variables to set in Vercel (never commit them):
 - `llm.py` — model clients: Anthropic (default claude-haiku-5-5), plus xAI Grok and NVIDIA through one OpenAI-compatible client
 - `agent.py` — system prompt + tool loop (max 5 steps)
 - `webapp.py` — request handling + password check, shared by local and Vercel
-- `api/chat.py`, `api/history.py`, `api/chats.py` — Vercel functions (must live in `api/`)
+- `api/chat.py`, `api/history.py`, `api/chats.py`, `api/settings.py` — Vercel functions (must live in `api/`)
 - `public/index.html` — the chat page, sidebar and settings
 - `public/sw.js`, `public/manifest.webmanifest` — makes it installable as an app (PWA)
 - `web.py` / `main.py` — local browser / terminal chat

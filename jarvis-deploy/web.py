@@ -7,7 +7,7 @@ from pathlib import Path
 
 from main import load_env
 from webapp import (get_jarvis, handle_chat, handle_chats, handle_history, handle_manage,
-                    send_json)
+                    handle_settings, handle_update_settings, send_json)
 
 PUBLIC = Path(__file__).with_name("public")
 # the only files served, mirroring what Vercel serves from public/
@@ -39,6 +39,8 @@ def make_server(jarvis=None, host="127.0.0.1", port=8000):
                 send_json(self, *handle_history(self.headers, self.path, factory))
             elif self.path == "/api/chats":
                 send_json(self, *handle_chats(self.headers, factory))
+            elif self.path == "/api/settings":
+                send_json(self, *handle_settings(self.headers, factory))
             else:
                 send_json(self, 404, {"error": "not found"})
 
@@ -49,6 +51,8 @@ def make_server(jarvis=None, host="127.0.0.1", port=8000):
                 send_json(self, *handle_chat(self.headers, body, factory))
             elif self.path == "/api/chats":
                 send_json(self, *handle_manage(self.headers, body, factory))
+            elif self.path == "/api/settings":
+                send_json(self, *handle_update_settings(self.headers, body, factory))
             else:
                 send_json(self, 404, {"error": "not found"})
 

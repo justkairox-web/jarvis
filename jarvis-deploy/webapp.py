@@ -113,6 +113,50 @@ def handle_manage(headers, raw_body, factory=get_jarvis):
     return _storage(work)
 
 
+MAX_INSTRUCTIONS = 1500
+
+
+def handle_settings(headers, factory=get_jarvis):
+    """GET /api/settings : saved facts and custom instructions."""
+    err = _auth_error(headers)
+    if err:
+        return err
+
+    def work():
+        memory = factory().memory
+        return 200, {"facts": memory.list_facts(), "instructions": memory.get_instructions()}
+
+    return _storage(work)
+
+
+def handle_update_settings(headers, raw_body, factory=get_jarvis):
+    """POST /api/settings : delete one fact, or save the custom instructions."""
+    err = _auth_error(headers)
+    if err:
+        return err
+    if "application/json" not in _lower(headers).get("content-type", ""):
+        return 400, {"error": "bad request"}
+    try:
+        data = json.loads(raw_body)
+        action = data["action"]
+        value = data["id" if action == "delete_fact" else "instructions"]
+        assert action in ("delete_fact", "save_instructions") and isinstance(value, str)
+    except Exception:
+        return 400, {"error": "bad request"}
+    if action == "save_instructions" and len(value) > MAX_INSTRUCTIONS:
+        return 400, {"error": f"Keep instructions under {MAX_INSTRUCTIONS} characters."}
+
+    def work():
+        memory = factory().memory
+        if action == "delete_fact":
+            memory.delete_fact(value)
+        else:
+            memory.set_instructions(value.strip())
+        return 200, {"ok": True}
+
+    return _storage(work)
+
+
 def handle_chat(headers, raw_body, factory=get_jarvis):
     err = _auth_error(headers)
     if err:

@@ -45,6 +45,14 @@ class FakeRedis:
             result = [x for kv in self.hashes.get(key, {}).items() for x in kv]
         elif cmd == "HDEL":
             result = int(self.hashes.get(key, {}).pop(args[0], None) is not None)
+        elif cmd == "SET":
+            self.lists[key] = args[0]
+            result = "OK"
+        elif cmd == "GET":
+            result = lst or None
+        elif cmd == "LREM":
+            lst.remove(args[1])
+            result = 1
         elif cmd == "DEL":
             self.lists.pop(key, None)
             self.hashes.pop(key, None)
