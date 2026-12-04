@@ -21,10 +21,11 @@ class EchoLLM:
 
 
 class FakeRedis:
-    """Just enough of Upstash's REST API: RPUSH, LTRIM, LRANGE."""
+    """Just enough of Upstash's REST API: lists, one hash, DEL."""
 
     def __init__(self):
         self.lists = {}
+        self.hashes = {}
 
     @staticmethod
     def _rng(lst, a, b):
@@ -37,7 +38,18 @@ class FakeRedis:
         assert headers["Authorization"] == "Bearer tok"
         cmd, key, *args = json
         lst = self.lists.setdefault(key, [])
-        if cmd == "RPUSH":
+        if cmd == "HSET":
+            self.hashes.setdefault(key, {})[args[0]] = args[1]
+            result = 1
+        elif cmd == "HGETALL":
+            result = [x for kv in self.hashes.get(key, {}).items() for x in kv]
+        elif cmd == "HDEL":
+            result = int(self.hashes.get(key, {}).pop(args[0], None) is not None)
+        elif cmd == "DEL":
+            self.lists.pop(key, None)
+            self.hashes.pop(key, None)
+            result = 1
+        elif cmd == "RPUSH":
             lst.append(args[0])
             result = len(lst)
         elif cmd == "LTRIM":
@@ -106,17 +118,18 @@ def test_password_rules(monkeypatch):
 
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setenv("JARVIS_PASSWORD", "secret")
-    assert webapp.handle_chat(ok, body, lambda: j) == (200, {"reply": "echo: yo"})
+    assert webapp.handle_chat(ok, body, lambda: j)[1]["reply"] == "echo: yo"
     assert webapp.handle_chat({**ok, "X-Jarvis-Password": "nope"}, body, lambda: j)[0] == 401
     assert webapp.handle_chat({"Content-Type": "application/json"}, body, lambda: j)[0] == 401
-    assert webapp.handle_history({"x-jarvis-password": "secret"}, lambda: j)[0] == 200
-    assert webapp.handle_history({}, lambda: j)[0] == 401
+    assert webapp.handle_history({"x-jarvis-password": "secret"}, "/api/history?chat=legacy",
+                                 lambda: j)[0] == 200
+    assert webapp.handle_history({}, "/api/history?chat=legacy", lambda: j)[0] == 401
 
     # On Vercel with no password configured: refuse everything (fail closed)
     monkeypatch.delenv("JARVIS_PASSWORD")
     monkeypatch.setenv("VERCEL", "1")
     assert webapp.handle_chat(ok, body, lambda: j)[0] == 500
-    assert webapp.handle_history({}, lambda: j)[0] == 500
+    assert webapp.handle_history({}, "/api/history?chat=legacy", lambda: j)[0] == 500
 
 
 def test_vercel_entrypoints(monkeypatch):
@@ -138,7 +151,9 @@ def test_vercel_entrypoints(monkeypatch):
     try:
         r = urllib.request.urlopen(urllib.request.Request(
             u1, json.dumps({"message": "ping"}).encode(), hdr))
-        assert json.load(r)["reply"] == "echo: ping"
+        sent = json.load(r)
+        assert sent["reply"] == "echo: ping"
+        u2 += "/api/history?chat=" + sent["chat_id"]
         r = urllib.request.urlopen(urllib.request.Request(u2, headers=hdr))
         assert len(json.load(r)["messages"]) == 2
         try:

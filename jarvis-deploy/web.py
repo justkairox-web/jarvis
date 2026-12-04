@@ -6,9 +6,20 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from main import load_env
-from webapp import get_jarvis, handle_chat, handle_clear, handle_history, send_json
+from webapp import (get_jarvis, handle_chat, handle_chats, handle_history, handle_manage,
+                    send_json)
 
-PAGE = Path(__file__).with_name("public") / "index.html"
+PUBLIC = Path(__file__).with_name("public")
+# the only files served, mirroring what Vercel serves from public/
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "text/javascript"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable.png": ("icon-maskable.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
 
 
 def make_server(jarvis=None, host="127.0.0.1", port=8000):
@@ -16,15 +27,18 @@ def make_server(jarvis=None, host="127.0.0.1", port=8000):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/":
-                data = PAGE.read_bytes()
+            if self.path in STATIC:
+                name, ctype = STATIC[self.path]
+                data = (PUBLIC / name).read_bytes()
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            elif self.path == "/api/history":
-                send_json(self, *handle_history(self.headers, factory))
+            elif self.path.startswith("/api/history?"):
+                send_json(self, *handle_history(self.headers, self.path, factory))
+            elif self.path == "/api/chats":
+                send_json(self, *handle_chats(self.headers, factory))
             else:
                 send_json(self, 404, {"error": "not found"})
 
@@ -33,8 +47,8 @@ def make_server(jarvis=None, host="127.0.0.1", port=8000):
             body = self.rfile.read(n)
             if self.path == "/api/chat":
                 send_json(self, *handle_chat(self.headers, body, factory))
-            elif self.path == "/api/clear":
-                send_json(self, *handle_clear(self.headers, factory))
+            elif self.path == "/api/chats":
+                send_json(self, *handle_manage(self.headers, body, factory))
             else:
                 send_json(self, 404, {"error": "not found"})
 

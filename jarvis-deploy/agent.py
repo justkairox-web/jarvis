@@ -2,6 +2,7 @@
 import json
 import re
 
+from memory import LEGACY
 from tools import build_tools
 
 SYSTEM = (
@@ -52,9 +53,9 @@ class Jarvis:
             self._saved = True
         return {"role": "tool", "tool_call_id": call["id"], "content": result}
 
-    def respond(self, user_text):
-        history = self.memory.recent_messages()
-        self.memory.add_message("user", user_text)
+    def respond(self, user_text, chat_id=LEGACY):
+        history = self.memory.recent_messages(chat_id=chat_id)
+        self.memory.add_message("user", user_text, chat_id)
         messages = [{"role": "system", "content": self._system()}] + history
         messages.append({"role": "user", "content": user_text})
 
@@ -72,11 +73,11 @@ class Jarvis:
                         messages.append({"role": "user", "content": NUDGE})
                         continue
                     text += WARNING  # still claiming a save that never happened
-                self.memory.add_message("assistant", text)
+                self.memory.add_message("assistant", text, chat_id)
                 return text
             messages.append(msg)
             messages.extend(self._run_tool(c) for c in calls)
 
         text = "I got stuck in a tool loop; try rephrasing."
-        self.memory.add_message("assistant", text)
+        self.memory.add_message("assistant", text, chat_id)
         return text

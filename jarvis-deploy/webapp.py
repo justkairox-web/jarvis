@@ -3,6 +3,8 @@ Each handler returns (status_code, dict) so it is easy to test."""
 import hmac
 import json
 import os
+import re
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 
@@ -11,6 +13,11 @@ from llm import describe_http_error, make_llm
 from memory import make_memory
 
 _cached = None
+CHAT_ID = re.compile(r"legacy|[0-9a-f]{32}")
+
+
+def _valid_id(chat_id):
+    return isinstance(chat_id, str) and bool(CHAT_ID.fullmatch(chat_id))
 
 
 def get_jarvis():
@@ -38,20 +45,39 @@ def _auth_error(headers):
     return None
 
 
-def handle_history(headers, factory=get_jarvis):
-    err = _auth_error(headers)
-    if err:
-        return err
+def _storage(work):
     try:
-        return 200, {"messages": factory().memory.recent_messages(50)}
+        return work()
     except RuntimeError as e:
         return 500, {"error": str(e)}
     except requests.RequestException as e:
         return 502, {"error": f"Storage error: {e}"}
 
 
-def handle_clear(headers, factory=get_jarvis):
-    """Delete the conversation history. Long-term facts are kept."""
+def handle_history(headers, path, factory=get_jarvis):
+    """GET /api/history?chat=<id> : the messages of one chat."""
+    err = _auth_error(headers)
+    if err:
+        return err
+    chat_id = parse_qs(urlsplit(path).query).get("chat", [""])[0]
+    if not _valid_id(chat_id):
+        return 400, {"error": "bad request"}
+    return _storage(lambda: (200, {"messages": factory().memory.recent_messages(200, chat_id)}))
+
+
+def handle_chats(headers, factory=get_jarvis):
+    """GET /api/chats : the list for the sidebar."""
+    err = _auth_error(headers)
+    if err:
+        return err
+    return _storage(lambda: (200, {
+        "chats": factory().memory.list_chats(),
+        "user": os.environ.get("JARVIS_USER_NAME", "You"),
+    }))
+
+
+def handle_manage(headers, raw_body, factory=get_jarvis):
+    """POST /api/chats : rename or delete chats. Long-term facts are never touched."""
     err = _auth_error(headers)
     if err:
         return err
@@ -59,12 +85,32 @@ def handle_clear(headers, factory=get_jarvis):
     if "application/json" not in _lower(headers).get("content-type", ""):
         return 400, {"error": "bad request"}
     try:
-        factory().memory.clear_messages()
+        data = json.loads(raw_body)
+        action = data["action"]
+        chat_id = data.get("id")
+        title = str(data.get("title", "")).strip()
+    except Exception:
+        return 400, {"error": "bad request"}
+    if action not in ("rename", "delete", "delete_all"):
+        return 400, {"error": "bad request"}
+    if action != "delete_all" and not _valid_id(chat_id):
+        return 400, {"error": "bad request"}
+    if action == "rename" and not title:
+        return 400, {"error": "empty title"}
+
+    def work():
+        memory = factory().memory
+        if action == "delete_all":
+            memory.clear_messages()
+        elif action == "delete":
+            memory.delete_chat(chat_id)
+        elif not memory.has_chat(chat_id):
+            return 404, {"error": "That chat no longer exists."}
+        else:
+            memory.rename_chat(chat_id, title)
         return 200, {"ok": True}
-    except RuntimeError as e:
-        return 500, {"error": str(e)}
-    except requests.RequestException as e:
-        return 502, {"error": f"Storage error: {e}"}
+
+    return _storage(work)
 
 
 def handle_chat(headers, raw_body, factory=get_jarvis):
@@ -75,19 +121,30 @@ def handle_chat(headers, raw_body, factory=get_jarvis):
     if "application/json" not in _lower(headers).get("content-type", ""):
         return 400, {"error": "bad request"}
     try:
-        text = json.loads(raw_body)["message"].strip()
+        data = json.loads(raw_body)
+        text = data["message"].strip()
+        chat_id = data.get("chat_id")
     except Exception:
         return 400, {"error": "bad request"}
     if not text:
         return 400, {"error": "empty message"}
+    if chat_id is not None and not _valid_id(chat_id):
+        return 400, {"error": "bad request"}
+    extra = {}  # returned even on errors, so a retry stays in the same chat
     try:
-        return 200, {"reply": factory().respond(text)}
+        jarvis = factory()
+        if chat_id is None:
+            chat_id = jarvis.memory.create_chat(text)
+        elif not jarvis.memory.has_chat(chat_id):
+            return 404, {"error": "That chat was deleted. Start a new one."}
+        extra["chat_id"] = chat_id
+        return 200, {"reply": jarvis.respond(text, chat_id), **extra}
     except requests.HTTPError as e:
-        return 502, {"error": describe_http_error(e)}
+        return 502, {"error": describe_http_error(e), **extra}
     except requests.RequestException as e:
-        return 502, {"error": f"Network error: {e}"}
+        return 502, {"error": f"Network error: {e}", **extra}
     except RuntimeError as e:
-        return 500, {"error": str(e)}
+        return 500, {"error": str(e), **extra}
 
 
 def send_json(h, code, body):
@@ -95,5 +152,6 @@ def send_json(h, code, body):
     h.send_response(code)
     h.send_header("Content-Type", "application/json; charset=utf-8")
     h.send_header("Content-Length", str(len(data)))
+    h.send_header("Cache-Control", "no-store")
     h.end_headers()
     h.wfile.write(data)

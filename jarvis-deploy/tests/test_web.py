@@ -41,9 +41,11 @@ def test_page_chat_history():
         assert b"<title>Jarvis</title>" in urllib.request.urlopen(base + "/").read()
 
         r = _post(base + "/api/chat", {"message": "hello"})
-        assert json.load(r)["reply"] == "echo: hello"
+        sent = json.load(r)
+        assert sent["reply"] == "echo: hello"
 
-        hist = json.load(urllib.request.urlopen(base + "/api/history"))["messages"]
+        hist = json.load(urllib.request.urlopen(
+            base + "/api/history?chat=" + sent["chat_id"]))["messages"]
         assert [m["role"] for m in hist] == ["user", "assistant"]
     finally:
         server.shutdown()

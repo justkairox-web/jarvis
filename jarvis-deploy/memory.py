@@ -3,8 +3,22 @@ import json
 import os
 import sqlite3
 import time
+import uuid
 
 import requests
+
+# History saved before multiple chats existed lives in this chat.
+LEGACY = "legacy"
+LEGACY_TITLE = "Earlier chat"
+
+
+def new_chat_id():
+    return uuid.uuid4().hex
+
+
+def make_title(text):
+    text = " ".join(text.split())
+    return text if len(text) <= 42 else text[:41].rstrip() + "\u2026"
 
 
 class Memory:
@@ -27,25 +41,69 @@ class Memory:
             );
             """
         )
+        columns = [r["name"] for r in self.db.execute("PRAGMA table_info(messages)")]
+        if "chat_id" not in columns:
+            self.db.execute(
+                "ALTER TABLE messages ADD COLUMN chat_id TEXT NOT NULL DEFAULT 'legacy'")
+        self.db.execute("CREATE TABLE IF NOT EXISTS chats "
+                        "(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated REAL NOT NULL)")
         self.db.commit()
 
-    # --- conversation history (user/assistant text turns only) ---
-    def add_message(self, role, content):
+    # --- chats and their history (user/assistant text turns only) ---
+    def create_chat(self, first_message):
+        chat_id = new_chat_id()
+        self.db.execute("INSERT INTO chats (id, title, updated) VALUES (?, ?, ?)",
+                        (chat_id, make_title(first_message), time.time()))
+        self.db.commit()
+        return chat_id
+
+    def list_chats(self):
+        """Newest activity first."""
+        chats = {r["id"]: dict(r) for r in self.db.execute("SELECT * FROM chats")}
+        last = self.db.execute(
+            "SELECT MAX(ts) AS ts FROM messages WHERE chat_id = ?", (LEGACY,)).fetchone()["ts"]
+        if last:
+            title = chats.get(LEGACY, {}).get("title", LEGACY_TITLE)
+            chats[LEGACY] = {"id": LEGACY, "title": title, "updated": last}
+        else:
+            chats.pop(LEGACY, None)
+        return sorted(chats.values(), key=lambda c: c["updated"], reverse=True)
+
+    def has_chat(self, chat_id):
+        return any(c["id"] == chat_id for c in self.list_chats())
+
+    def rename_chat(self, chat_id, title):
         self.db.execute(
-            "INSERT INTO messages (ts, role, content) VALUES (?, ?, ?)",
-            (time.time(), role, content),
-        )
+            "INSERT OR REPLACE INTO chats (id, title, updated) VALUES (?, ?, "
+            "COALESCE((SELECT updated FROM chats WHERE id = ?), ?))",
+            (chat_id, make_title(title), chat_id, time.time()))
         self.db.commit()
 
-    def recent_messages(self, limit=20):
+    def delete_chat(self, chat_id):
+        self.db.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))
+        self.db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+        self.db.commit()
+
+    def add_message(self, role, content, chat_id=LEGACY):
+        now = time.time()
+        self.db.execute(
+            "INSERT INTO messages (ts, role, content, chat_id) VALUES (?, ?, ?, ?)",
+            (now, role, content, chat_id),
+        )
+        self.db.execute("UPDATE chats SET updated = ? WHERE id = ?", (now, chat_id))
+        self.db.commit()
+
+    def recent_messages(self, limit=20, chat_id=LEGACY):
         rows = self.db.execute(
-            "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (chat_id, limit),
         ).fetchall()
         return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
     def clear_messages(self):
-        """Delete the conversation history. Long-term facts are kept."""
+        """Delete every chat. Long-term facts are kept."""
         self.db.execute("DELETE FROM messages")
+        self.db.execute("DELETE FROM chats")
         self.db.commit()
 
     # --- long-term facts ---
@@ -98,16 +156,63 @@ class RedisMemory:
     def _items(self, key, start, stop):
         return [json.loads(x) for x in (self._cmd("LRANGE", key, str(start), str(stop)) or [])]
 
-    def add_message(self, role, content):
-        self._push("jarvis:messages", {"ts": time.time(), "role": role, "content": content})
+    @staticmethod
+    def _key(chat_id):
+        return "jarvis:messages" if chat_id == LEGACY else f"jarvis:chat:{chat_id}"
 
-    def recent_messages(self, limit=20):
+    def _index(self):
+        flat = self._cmd("HGETALL", "jarvis:chats") or []
+        return {flat[i]: json.loads(flat[i + 1]) for i in range(0, len(flat), 2)}
+
+    def _save_chat(self, chat_id, title, updated):
+        self._cmd("HSET", "jarvis:chats", chat_id,
+                  json.dumps({"title": title, "updated": updated}))
+
+    def create_chat(self, first_message):
+        chat_id = new_chat_id()
+        self._save_chat(chat_id, make_title(first_message), time.time())
+        return chat_id
+
+    def list_chats(self):
+        """Newest activity first."""
+        index = self._index()
+        last = self._items(self._key(LEGACY), -1, -1)
+        if last:
+            title = index.get(LEGACY, {}).get("title", LEGACY_TITLE)
+            index[LEGACY] = {"title": title, "updated": last[0]["ts"]}
+        else:
+            index.pop(LEGACY, None)
+        chats = [{"id": k, **v} for k, v in index.items()]
+        return sorted(chats, key=lambda c: c["updated"], reverse=True)
+
+    def has_chat(self, chat_id):
+        return any(c["id"] == chat_id for c in self.list_chats())
+
+    def rename_chat(self, chat_id, title):
+        old = self._index().get(chat_id, {})
+        self._save_chat(chat_id, make_title(title), old.get("updated", time.time()))
+
+    def delete_chat(self, chat_id):
+        self._cmd("DEL", self._key(chat_id))
+        self._cmd("HDEL", "jarvis:chats", chat_id)
+
+    def add_message(self, role, content, chat_id=LEGACY):
+        now = time.time()
+        self._push(self._key(chat_id), {"ts": now, "role": role, "content": content})
+        if chat_id != LEGACY:
+            old = self._index().get(chat_id)
+            if old:
+                self._save_chat(chat_id, old["title"], now)
+
+    def recent_messages(self, limit=20, chat_id=LEGACY):
         return [{"role": m["role"], "content": m["content"]}
-                for m in self._items("jarvis:messages", -limit, -1)]
+                for m in self._items(self._key(chat_id), -limit, -1)]
 
     def clear_messages(self):
-        """Delete the conversation history. Long-term facts are kept."""
-        self._cmd("DEL", "jarvis:messages")
+        """Delete every chat. Long-term facts are kept."""
+        for chat_id in set(self._index()) | {LEGACY}:
+            self._cmd("DEL", self._key(chat_id))
+        self._cmd("DEL", "jarvis:chats")
 
     def remember(self, topic, fact):
         self._push("jarvis:facts", {"ts": time.time(), "topic": topic.strip().lower(),
