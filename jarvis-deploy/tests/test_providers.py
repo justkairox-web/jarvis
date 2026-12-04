@@ -14,7 +14,7 @@ from llm import AnthropicLLM, OpenAICompatLLM, make_llm
 
 def test_every_vercel_function_lives_in_api():
     # Regression: clear.py once sat outside api/, so /api/clear 404'd on Vercel.
-    for name in ("chat", "history", "clear"):
+    for name in ("chat", "history", "chats"):
         path = os.path.join(ROOT, "api", f"{name}.py")
         assert os.path.exists(path), f"missing api/{name}.py"
         spec = importlib.util.spec_from_file_location(f"api_{name}", path)

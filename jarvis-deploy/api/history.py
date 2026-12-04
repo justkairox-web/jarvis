@@ -11,5 +11,5 @@ from webapp import handle_history, send_json  # noqa: E402
 
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        code, body = handle_history(self.headers)
+        code, body = handle_history(self.headers, self.path)
         send_json(self, code, body)

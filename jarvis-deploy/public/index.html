@@ -2,235 +2,508 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Jarvis</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
 <style>
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --text: #1d1d1b; --muted: #77766f;
-    --user: #1d1d1b; --user-text: #ffffff; --bot: #ecebe6; --accent: #2f6fed;
-    --err-bg: #fdecea; --err-text: #8a1c14; --line: #dedcd5;
+    --bg:#f7f7f5; --side:#eeede9; --panel:#fff; --text:#1c1c1a; --muted:#6f6e68;
+    --line:#dfded8; --hover:#e4e3de; --user:#e9e8e3; --btn:#1c1c1a; --btn-text:#fff;
+    --err-bg:#fdecea; --err-text:#8a1c14; --side-w:280px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #151514; --panel: #1e1e1c; --text: #ecebe6; --muted: #8e8d86;
-      --user: #ecebe6; --user-text: #151514; --bot: #2a2a27; --accent: #6b9bff;
-      --err-bg: #3a1a17; --err-text: #ffb4ab; --line: #333330;
+      --bg:#131314; --side:#1a1a1c; --panel:#1f1f22; --text:#ececea; --muted:#96958f;
+      --line:#303034; --hover:#29292d; --user:#29292d; --btn:#ececea; --btn-text:#131314;
+      --err-bg:#3a1a17; --err-text:#ffb4ab;
     }
   }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body { height: 100%; margin: 0; }
-  body {
-    background: var(--bg); color: var(--text);
-    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    display: flex; flex-direction: column; align-items: center;
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  [hidden] { display:none !important; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); overflow:hidden;
+    font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  button, input, textarea { font:inherit; color:inherit; }
+  button { background:none; border:0; cursor:pointer; padding:0; }
+  button:disabled { cursor:default; }
+  :focus-visible { outline:2px solid var(--muted); outline-offset:2px; }
+  svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8;
+    stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  .icon { width:40px; height:40px; border-radius:10px; display:grid; place-items:center; flex:none; }
+  .icon:hover { background:var(--hover); }
+
+  .app { display:flex; height:100vh; height:100dvh; }
+
+  /* ---- sidebar: slides over on phones, sits beside the chat on wide screens ---- */
+  #side { position:fixed; z-index:20; top:0; bottom:0; left:0; width:min(var(--side-w), 85vw);
+    background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column;
+    padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom));
+    transform:translateX(-100%); visibility:hidden; transition:transform .2s, visibility .2s; }
+  .open #side { transform:none; visibility:visible; }
+  #scrim { position:fixed; inset:0; z-index:15; background:rgba(0,0,0,.4); display:none; }
+  .open #scrim { display:block; }
+  .side-top { display:flex; align-items:center; gap:6px; }
+  .side-top strong { flex:1; padding-left:8px; }
+  .row { display:flex; align-items:center; gap:10px; width:100%; padding:10px; border-radius:10px; text-align:left; }
+  .row:hover { background:var(--hover); }
+  #newBtn { margin:8px 0; border:1px solid var(--line); background:var(--panel); font-weight:600; }
+  .label { font-size:12px; color:var(--muted); padding:10px 10px 4px; }
+  #chats { flex:1; overflow-y:auto; min-height:0; }
+  .chat-item { display:flex; align-items:center; border-radius:10px; }
+  .chat-item:hover, .chat-item.active { background:var(--hover); }
+  .chat-item .title { flex:1; min-width:0; text-align:left; padding:9px 10px; font-size:14px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chat-item .more { width:34px; height:34px; }
+  .chat-item .more svg { width:16px; height:16px; }
+  .note { padding:6px 10px; font-size:13px; color:var(--muted); }
+  .side-bottom { border-top:1px solid var(--line); padding-top:6px; }
+  .avatar { width:28px; height:28px; border-radius:50%; background:var(--btn); color:var(--btn-text);
+    display:grid; place-items:center; font-size:13px; font-weight:700; flex:none; }
+  #userName { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+
+  /* ---- main column ---- */
+  main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:6px;
+    padding:calc(8px + env(safe-area-inset-top)) 8px 8px; }
+  header h1 { flex:1; margin:0; font-size:15px; font-weight:600; text-align:center;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .view { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #log { flex:1; overflow-y:auto; padding:8px 16px 16px; }
+  .col { width:100%; max-width:740px; margin:0 auto; }
+  #thread { display:flex; flex-direction:column; gap:18px; min-height:100%; }
+  .msg { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .user { align-self:flex-end; max-width:85%; background:var(--user); padding:10px 15px; border-radius:18px; }
+  .bot { align-self:stretch; }
+  .err { background:var(--err-bg); color:var(--err-text); padding:10px 14px; border-radius:12px; font-size:14px; }
+  .thinking { color:var(--muted); animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.4; } }
+  .empty { margin:auto; text-align:center; }
+  .empty h2 { margin:0 0 4px; font-size:26px; font-weight:600; letter-spacing:-.01em; }
+  .empty p { margin:0; color:var(--muted); }
+
+  /* ---- prompt bar ---- */
+  .composer-wrap { padding:4px 12px calc(10px + env(safe-area-inset-bottom)); }
+  #form { display:flex; flex-direction:column; gap:4px; background:var(--panel); border:1px solid var(--line);
+    border-radius:24px; padding:12px 10px 8px 16px; box-shadow:0 4px 18px rgba(0,0,0,.07); cursor:text; }
+  #form:focus-within { border-color:var(--muted); }
+  #input { width:100%; border:0; outline:0; background:transparent; resize:none; padding:0 4px 0 0;
+    min-height:26px; max-height:180px; line-height:26px; }
+  #input::placeholder { color:var(--muted); }
+  .bar { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  #hint { font-size:12px; color:var(--muted); }
+  #send { width:36px; height:36px; border-radius:50%; background:var(--btn); color:var(--btn-text);
+    display:grid; place-items:center; flex:none; }
+  #send:disabled { opacity:.3; }
+
+  /* ---- settings page ---- */
+  #settings { overflow-y:auto; padding:8px 16px 32px; display:block; }
+  #settings h2 { font-size:13px; color:var(--muted); font-weight:600; margin:22px 0 8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; }
+  .item { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; }
+  .item + .item { border-top:1px solid var(--line); }
+  .item small { display:block; color:var(--muted); font-size:13px; }
+  .pill { border:1px solid var(--line); border-radius:10px; padding:8px 14px; font-weight:600; font-size:14px; flex:none; }
+  .pill:hover { background:var(--hover); }
+  .danger { color:var(--err-text); }
+
+  /* ---- small dialog for rename / delete ---- */
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:16px;
+    padding:18px; width:min(340px, 92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog h3 { margin:0 0 10px; font-size:17px; }
+  dialog p { margin:0 0 4px; color:var(--muted); font-size:14px; }
+  .field { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:10px 12px; outline:0; }
+  .field:focus { border-color:var(--muted); }
+  .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+  .actions .left { margin-right:auto; }
+  .solid { background:var(--btn); color:var(--btn-text); border-radius:10px; padding:9px 16px; font-weight:600; }
+
+  #lock { position:fixed; inset:0; z-index:30; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:16px; }
+  #lock form { width:100%; max-width:340px; display:flex; flex-direction:column; gap:12px; }
+  #lock h2 { margin:0; }
+  #lockMsg { margin:0; color:var(--err-text); font-size:14px; min-height:1.2em; }
+
+  @media (min-width:860px) {
+    #side { position:static; transform:none; visibility:visible; width:var(--side-w); transition:none; flex:none; }
+    .open #scrim { display:none; }
+    .collapsed #side { display:none; }
+    .app:not(.collapsed) header #menuBtn { visibility:hidden; }
   }
-  .app { width: 100%; max-width: 720px; height: 100%; display: flex; flex-direction: column; }
-  header { padding: 16px 16px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 10px; }
-  header h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
-  header span { color: var(--muted); font-size: 13px; }
-  header { position: relative; }
-  #menuBtn { margin-left: auto; padding: 6px 12px; background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 16px; line-height: 1; }
-  #menu { position: absolute; right: 16px; top: 54px; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px; display: flex; flex-direction: column; min-width: 170px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
-  #menu button { background: transparent; color: var(--text); text-align: left; font-weight: 500; padding: 10px 12px; }
-  #menu button:hover { background: var(--bg); }
-  #menu .danger { color: var(--err-text); }
-  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
-  .user { align-self: flex-end; background: var(--user); color: var(--user-text); border-bottom-right-radius: 4px; }
-  .bot { align-self: flex-start; background: var(--bot); border-bottom-left-radius: 4px; }
-  .err { align-self: flex-start; background: var(--err-bg); color: var(--err-text); font-size: 14px; }
-  .thinking { color: var(--muted); font-style: italic; }
-  .empty { margin: auto; color: var(--muted); text-align: center; padding: 24px; }
-  form.chat { display: flex; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
-  textarea, input[type=password] {
-    font: inherit; color: var(--text); background: var(--bg);
-    border: 1px solid var(--line); border-radius: 12px; outline: none; padding: 10px 12px;
-  }
-  textarea { flex: 1; resize: none; max-height: 140px; }
-  textarea:focus, input[type=password]:focus { border-color: var(--accent); }
-  button {
-    font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 12px;
-    background: var(--accent); color: #fff; cursor: pointer;
-  }
-  button:disabled { opacity: .5; cursor: default; }
-  #lock {
-    position: fixed; inset: 0; background: var(--bg); z-index: 10;
-    display: flex; align-items: center; justify-content: center; padding: 16px;
-  }
-  #lock form { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px; }
-  #lock h2 { margin: 0; font-size: 20px; }
-  #lockMsg { margin: 0; color: var(--err-text); font-size: 14px; min-height: 1.2em; }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
 </style>
 </head>
 <body>
-<div class="app">
-  <header>
-    <h1>Jarvis</h1><span>personal assistant</span>
-    <button id="menuBtn" type="button" aria-label="Settings" aria-expanded="false">&#9881;</button>
-    <div id="menu" hidden>
-      <button id="clearBtn" type="button" class="danger">Clear chat</button>
-      <button id="logoutBtn" type="button">Log out</button>
+<div class="app" id="app">
+  <div id="scrim"></div>
+  <nav id="side" aria-label="Sidebar">
+    <div class="side-top">
+      <strong>Jarvis</strong>
+      <button class="icon" id="closeBtn" type="button" aria-label="Close sidebar">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
     </div>
-  </header>
-  <div id="log" aria-live="polite"></div>
-  <form class="chat" id="form">
-    <textarea id="input" rows="1" placeholder="Message Jarvis…  (Enter to send, Shift+Enter for new line)"></textarea>
-    <button id="send" type="submit">Send</button>
-  </form>
+    <button class="row" id="newBtn" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <div class="label">Chat history</div>
+    <div id="chats"></div>
+    <div class="side-bottom">
+      <button class="row" id="settingsBtn" type="button">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
+      <button class="row" id="logoutBtn" type="button">
+        <svg viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></svg>Log out</button>
+      <button class="row" id="userBtn" type="button"><span class="avatar" id="avatar">Y</span><span id="userName">You</span></button>
+    </div>
+  </nav>
+
+  <main>
+    <header>
+      <button class="icon" id="menuBtn" type="button" aria-label="Open sidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+      <h1 id="heading">New chat</h1>
+      <button class="icon" id="topNewBtn" type="button" aria-label="New chat">
+        <svg viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.5 3.5a2.1 2.1 0 0 1 3 3L13 15l-4 1 1-4z"/></svg>
+      </button>
+    </header>
+
+    <section class="view" id="chatView">
+      <div id="log" aria-live="polite"><div class="col" id="thread"></div></div>
+      <div class="composer-wrap">
+        <form class="col" id="form">
+          <textarea id="input" rows="1" placeholder="Ask Jarvis anything" aria-label="Message Jarvis"></textarea>
+          <div class="bar">
+            <span id="hint"></span>
+            <button id="send" type="submit" aria-label="Send" disabled>
+              <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="view" id="settings" hidden>
+      <div class="col">
+        <h2>Account</h2>
+        <div class="card">
+          <div class="item"><div id="setName">You</div><button class="pill" id="setLogout" type="button">Log out</button></div>
+        </div>
+        <h2>App</h2>
+        <div class="card">
+          <div class="item"><div>Install Jarvis<small id="installNote">Open your browser menu and choose "Add to Home screen".</small></div>
+            <button class="pill" id="installBtn" type="button" hidden>Install</button></div>
+        </div>
+        <h2>Data</h2>
+        <div class="card">
+          <div class="item"><div>Delete all chats<small>Saved facts are kept.</small></div><button class="pill danger" id="wipeBtn" type="button">Delete</button></div>
+        </div>
+        <h2>Controls</h2>
+        <div class="card"><div class="item"><div><small>More controls will go here.</small></div></div></div>
+      </div>
+    </section>
+  </main>
 </div>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h3 id="dlgTitle"></h3>
+    <p id="dlgText"></p>
+    <input class="field" id="dlgInput" maxlength="80" aria-label="Chat name">
+    <div class="actions">
+      <button class="pill danger left" value="delete" id="dlgDelete">Delete</button>
+      <button class="pill" value="cancel">Cancel</button>
+      <button class="solid" value="ok" id="dlgOk">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="lock" hidden>
   <form id="lockForm">
     <h2>Jarvis</h2>
-    <input id="pwInput" type="password" placeholder="Password" autocomplete="current-password">
+    <input class="field" id="pwInput" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
     <p id="lockMsg"></p>
-    <button type="submit">Unlock</button>
+    <button class="solid" type="submit">Unlock</button>
   </form>
 </div>
 
 <script>
-const log = document.getElementById("log");
-const form = document.getElementById("form");
-const input = document.getElementById("input");
-const send = document.getElementById("send");
-const lock = document.getElementById("lock");
-const lockForm = document.getElementById("lockForm");
-const pwInput = document.getElementById("pwInput");
-const lockMsg = document.getElementById("lockMsg");
+const $ = (id) => document.getElementById(id);
+const app = $("app"), log = $("log"), thread = $("thread"), input = $("input"), send = $("send"), dlg = $("dlg");
+const wide = matchMedia("(min-width: 860px)");
+const touch = matchMedia("(pointer: coarse)").matches;
+const REOPEN_MS = 5 * 60 * 1000;   // away longer than this = "opened again" = fresh chat
 
 let pw = "";
 try { pw = localStorage.getItem("jarvis_pw") || ""; } catch (e) {}
+let chats = [];
+// The open conversation. Replaced (not edited) on switch, so late replies can't land in the wrong chat.
+let current = { id: null, busy: false };
 
-function api(path, opts) {
-  opts = opts || {};
-  const headers = Object.assign({}, opts.headers || {});
-  if (pw) headers["X-Jarvis-Password"] = pw;
-  return fetch(path, Object.assign({}, opts, { headers }));
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;   // textContent: never interpreted as HTML
+  return node;
+}
+
+async function api(path, body) {
+  const opts = { headers: {} };
+  if (pw) opts.headers["X-Jarvis-Password"] = pw;
+  if (body) { opts.method = "POST"; opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  let res, data;
+  try {
+    res = await fetch(path, opts);
+    data = await res.json();
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: "Can't reach Jarvis. Check your connection." } };
+  }
+  if (res.status === 401) showLock(pw ? "Wrong or missing password." : "");
+  return { ok: res.ok, status: res.status, data };
 }
 
 function showLock(msg) {
-  lockMsg.textContent = msg || "";
-  lock.hidden = false;
-  pwInput.value = "";
-  pwInput.focus();
+  closeSide();
+  if (dlg.open) dlg.close("cancel");
+  $("lockMsg").textContent = msg || "";
+  $("lock").hidden = false;
+  app.inert = true;
+  $("pwInput").value = "";
+  $("pwInput").focus();
+}
+
+/* ---- sidebar ---- */
+function setSide(open) {
+  if (wide.matches) app.classList.toggle("collapsed", !open);
+  else app.classList.toggle("open", open);
+  $("menuBtn").setAttribute("aria-expanded", String(open));
+}
+function closeSide() { app.classList.remove("open"); }
+
+function renderChats() {
+  const box = $("chats");
+  box.textContent = "";
+  if (!chats.length) box.appendChild(el("div", "note", "No past chats yet."));
+  chats.forEach((c) => {
+    const item = el("div", "chat-item" + (c.id === current.id ? " active" : ""));
+    const title = el("button", "title", c.title);
+    title.type = "button";
+    title.addEventListener("click", () => openChat(c.id));
+    const more = el("button", "icon more");
+    more.type = "button";
+    more.setAttribute("aria-label", "Manage " + c.title);
+    more.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg>';
+    more.addEventListener("click", () => manageChat(c));
+    item.append(title, more);
+    box.appendChild(item);
+  });
+  const open = chats.find((c) => c.id === current.id);
+  if ($("settings").hidden) $("heading").textContent = open ? open.title : "New chat";
+}
+
+async function refreshChats() {
+  const r = await api("/api/chats");
+  if (!r.ok) {
+    if (r.status !== 401) { chats = []; $("chats").replaceChildren(el("div", "note", r.data.error || "Could not load chats.")); }
+    return;
+  }
+  chats = r.data.chats;
+  const name = r.data.user || "You";
+  $("userName").textContent = $("setName").textContent = name;
+  $("avatar").textContent = name.charAt(0).toUpperCase();
+  renderChats();
+}
+
+/* ---- views ---- */
+function showView(name) {
+  $("chatView").hidden = name !== "chat";
+  $("settings").hidden = name !== "settings";
+  closeSide();
+  if (name === "settings") $("heading").textContent = "Settings";
+  renderChats();
+}
+
+function showEmpty() {
+  const h = new Date().getHours();
+  const box = el("div", "empty");
+  box.append(el("h2", "", h < 5 ? "Up late?" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"),
+             el("p", "", "What can I help with?"));
+  thread.replaceChildren(box);
 }
 
 function add(kind, text) {
-  const empty = log.querySelector(".empty");
+  const empty = thread.querySelector(".empty");
   if (empty) empty.remove();
-  const el = document.createElement("div");
-  el.className = "msg " + kind;
-  el.textContent = text;          // textContent: never interpreted as HTML
-  log.appendChild(el);
+  const node = el("div", "msg " + kind, text);
+  thread.appendChild(node);
   log.scrollTop = log.scrollHeight;
-  return el;
+  return node;
 }
 
-async function loadHistory() {
-  log.textContent = "";
-  try {
-    const res = await api("/api/history");
-    if (res.status === 401) { showLock(pw ? "Wrong password." : ""); return; }
-    const data = await res.json();
-    if (!res.ok) { add("err", data.error || "Could not load history."); return; }
-    data.messages.forEach(m => add(m.role === "user" ? "user" : "bot", m.content));
-  } catch (e) {
-    add("err", "Can't reach Jarvis.");
-    return;
-  }
-  if (!log.children.length) {
-    const d = document.createElement("div");
-    d.className = "empty";
-    d.textContent = "Say something to Jarvis.";
-    log.appendChild(d);
-  }
-  input.focus();
+function newChat() {
+  current = { id: null, busy: false };
+  showEmpty();
+  showView("chat");
+  syncSend();
+  if (!touch) input.focus();
 }
 
-lockForm.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  pw = pwInput.value;
-  try { localStorage.setItem("jarvis_pw", pw); } catch (e) {}
-  lock.hidden = true;
-  loadHistory();
-});
+async function openChat(id) {
+  if (id === current.id) return showView("chat");
+  const chat = current = { id, busy: false };
+  thread.replaceChildren(el("div", "msg thinking", "Loading…"));
+  showView("chat");
+  syncSend();
+  chat.busy = true;
+  const r = await api("/api/history?chat=" + encodeURIComponent(id));
+  chat.busy = false;
+  if (chat !== current) return;
+  thread.textContent = "";
+  if (!r.ok) add("err", r.data.error || "Could not load this chat.");
+  else r.data.messages.forEach((m) => add(m.role === "user" ? "user" : "bot", m.content));
+  syncSend();
+}
 
-form.addEventListener("submit", async (ev) => {
+/* ---- sending ---- */
+function syncSend() { send.disabled = current.busy || !input.value.trim(); }
+function grow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
+
+$("form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = input.value.trim();
-  if (!text || send.disabled) return;
-  input.value = ""; input.style.height = "auto";
+  const chat = current;
+  if (!text || chat.busy) return;
+  input.value = ""; grow();
+  chat.busy = true; syncSend();
   add("user", text);
-  const wait = add("bot thinking", "thinking…");
-  send.disabled = true;
-  try {
-    const res = await api("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text }),
-    });
-    const data = await res.json();
+  const wait = add("bot thinking", "Thinking…");
+  const r = await api("/api/chat", { message: text, chat_id: chat.id });
+  chat.busy = false;
+  if (r.data.chat_id) chat.id = r.data.chat_id;
+  if (chat === current) {
     wait.remove();
-    if (res.status === 401) { input.value = text; showLock("Password needed."); }
-    else if (res.ok) add("bot", data.reply);
-    else add("err", data.error || "Something went wrong.");
-  } catch (e) {
-    wait.remove();
-    add("err", "Can't reach Jarvis. Check your connection (or that web.py is still running).");
+    if (r.ok) add("bot", r.data.reply);
+    else {
+      if (r.status !== 401) add("err", r.data.error || "Something went wrong.");
+      if (!input.value) { input.value = text; grow(); }
+    }
+    syncSend();
   }
-  send.disabled = false;
-  input.focus();
+  if (r.status !== 401) refreshChats();
 });
 
+input.addEventListener("input", () => { grow(); syncSend(); });
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+  // on phones Enter makes a new line; the arrow button sends
+  if (e.key === "Enter" && !e.shiftKey && !touch && !e.isComposing) { e.preventDefault(); $("form").requestSubmit(); }
 });
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height = Math.min(input.scrollHeight, 140) + "px";
-});
+$("form").addEventListener("click", (e) => { if (!e.target.closest("button")) input.focus(); });
+$("hint").textContent = touch ? "" : "Enter to send · Shift+Enter for a new line";
 
-// ---- settings menu: clear chat + log out ----
-const menu = document.getElementById("menu");
-const menuBtn = document.getElementById("menuBtn");
-
-function setMenu(open) {
-  menu.hidden = !open;
-  menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+/* ---- managing chats ---- */
+function ask({ title, text = "", value = null, ok = "Save", canDelete = false }) {
+  $("dlgTitle").textContent = title;
+  $("dlgText").textContent = text;
+  $("dlgText").hidden = !text;
+  $("dlgInput").hidden = value === null;
+  $("dlgInput").value = value || "";
+  $("dlgOk").textContent = ok;
+  $("dlgDelete").hidden = !canDelete;
+  dlg.returnValue = "cancel";
+  dlg.showModal();
+  return new Promise((done) => dlg.addEventListener("close", () => done(dlg.returnValue), { once: true }));
 }
-menuBtn.addEventListener("click", (e) => { e.stopPropagation(); setMenu(menu.hidden); });
-document.addEventListener("click", (e) => { if (!menu.contains(e.target)) setMenu(false); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
-
-document.getElementById("clearBtn").addEventListener("click", async () => {
-  setMenu(false);
-  if (!confirm("Clear this chat? Jarvis keeps the long-term facts it has saved.")) return;
-  try {
-    const res = await api("/api/clear", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    if (res.status === 401) { showLock("Password needed."); return; }
-    const data = await res.json();
-    if (!res.ok) { add("err", data.error || "Could not clear the chat."); return; }
-  } catch (e) {
-    add("err", "Can't reach Jarvis.");
-    return;
-  }
-  loadHistory();
+$("dlgInput").addEventListener("keydown", (e) => {   // Enter saves (otherwise it would hit Delete)
+  if (e.key === "Enter") { e.preventDefault(); dlg.close("ok"); }
 });
 
-document.getElementById("logoutBtn").addEventListener("click", () => {
-  setMenu(false);
+async function manage(body) {
+  const r = await api("/api/chats", body);
+  if (!r.ok && r.status !== 401) await ask({ title: "That didn't work", text: r.data.error || "Please try again.", ok: "OK" });
+  return r.ok;
+}
+
+async function manageChat(c) {
+  const choice = await ask({ title: "Edit chat", value: c.title, canDelete: true });
+  if (choice === "ok") {
+    const title = $("dlgInput").value.trim();
+    if (title && title !== c.title) await manage({ action: "rename", id: c.id, title });
+  } else if (choice === "delete") {
+    if (await ask({ title: "Delete this chat?", text: c.title, ok: "Delete" }) !== "ok") return;
+    if (!await manage({ action: "delete", id: c.id })) return;
+    if (c.id === current.id) { current = { id: null, busy: false }; showEmpty(); syncSend(); }
+  } else return;
+  refreshChats();
+}
+
+$("wipeBtn").addEventListener("click", async () => {
+  if (await ask({ title: "Delete all chats?", text: "This can't be undone. Saved facts are kept.", ok: "Delete all" }) !== "ok") return;
+  if (await manage({ action: "delete_all" })) { newChat(); refreshChats(); }
+});
+
+/* ---- login / logout ---- */
+$("lockForm").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  pw = $("pwInput").value;
+  try { localStorage.setItem("jarvis_pw", pw); } catch (e) {}
+  $("lock").hidden = true;
+  app.inert = false;
+  refreshChats();
+});
+
+function logout() {
   pw = "";
   try { localStorage.removeItem("jarvis_pw"); } catch (e) {}
-  log.textContent = "";      // do not leave the conversation on screen
+  chats = [];
+  input.value = ""; grow();
+  newChat();                 // leave no conversation on screen
   showLock("");
+}
+
+$("menuBtn").addEventListener("click", () => { setSide(true); refreshChats(); });
+$("closeBtn").addEventListener("click", () => setSide(false));
+$("scrim").addEventListener("click", closeSide);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSide(); });
+$("newBtn").addEventListener("click", newChat);
+$("topNewBtn").addEventListener("click", newChat);
+$("settingsBtn").addEventListener("click", () => showView("settings"));
+$("userBtn").addEventListener("click", () => showView("settings"));
+$("logoutBtn").addEventListener("click", logout);
+$("setLogout").addEventListener("click", logout);
+
+/* ---- reopening the app starts a new chat ---- */
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > REOPEN_MS && !current.busy && !input.value && $("lock").hidden) {
+    if (dlg.open) dlg.close("cancel");
+    newChat();
+    refreshChats();
+  }
 });
 
-loadHistory();
+/* ---- installable app ---- */
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let installPrompt = null;
+if (matchMedia("(display-mode: standalone)").matches) $("installNote").textContent = "Installed. You're using the app.";
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installPrompt = e;
+  $("installBtn").hidden = false;
+  $("installNote").textContent = "Add it to your home screen.";
+});
+$("installBtn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null; $("installBtn").hidden = true;
+});
+addEventListener("appinstalled", () => { $("installBtn").hidden = true; $("installNote").textContent = "Installed."; });
+
+newChat();
+refreshChats();
 </script>
 </body>
 </html>
